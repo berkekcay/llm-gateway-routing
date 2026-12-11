@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import argparse
 import csv
+import os
 import statistics
 import sys
+import time
 from pathlib import Path
 
 import gateway_app as gw
@@ -54,15 +56,43 @@ def bug_prompt(code: str) -> str:
     return f"Explain the bug in this code and suggest a fix:\n{code}"
 
 
-def run(task: str, model: str | None, prompts: list[tuple[str, str]], label: str) -> list[dict]:
+# Free-tier keys allow about 5 requests a minute per model. Wait between calls to the same
+# model so the measurement is not a measurement of 429s; the wait is not in the latency.
+MIN_INTERVAL_S = float(os.environ.get("MEASURE_MIN_INTERVAL_S", "13"))
+_last_call: dict[str, float] = {}
+
+
+def _pace(model: str) -> None:
+    wait = _last_call.get(model, 0.0) + MIN_INTERVAL_S - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+    _last_call[model] = time.monotonic()
+
+
+FIELDS = [
+    "route", "task", "n", "model", "fell_back", "latency_s", "input_tokens",
+    "output_tokens", "cost_usd", "quality_ok", "error", "answer",
+]  # fmt: skip
+
+
+def run(task: str, model: str | None, prompts: list[tuple[str, str]], label: str, sink) -> list[dict]:
+    """Run one route. Every call is written to `sink` at once, so a quota error later in the
+    run cannot lose the calls already measured. A call that fails even after the fallback is
+    recorded with its error and the run goes on."""
     rows = []
     for i, (text, expected) in enumerate(prompts, start=1):
+        _pace(model or gw.ROUTES[task])
         prompt = sentiment_prompt(text) if task == "easy" else bug_prompt(text)
-        result = gw.call_model(model, prompt) if model else gw.route(task, prompt)
-        answer = result.text.lower()
-        ok = answer.strip(" .!").startswith(expected) if task == "easy" else expected.lower() in answer
-        rows.append(
-            {
+        try:
+            result = gw.call_model(model, prompt) if model else gw.route(task, prompt)
+        except Exception as exc:  # noqa: BLE001 - primary and fallback both failed
+            row = {"route": label, "task": task, "n": i, "model": model or gw.ROUTES[task],
+                   "fell_back": True, "error": f"{type(exc).__name__}: {str(exc)[:160]}"}  # fmt: skip
+            print(f"{label:<22} #{i:<2} FAILED after fallback: {row['error'][:90]}")
+        else:
+            answer = result.text.lower()
+            ok = answer.strip(" .!").startswith(expected) if task == "easy" else expected.lower() in answer
+            row = {
                 "route": label,
                 "task": task,
                 "n": i,
@@ -73,10 +103,12 @@ def run(task: str, model: str | None, prompts: list[tuple[str, str]], label: str
                 "output_tokens": result.output_tokens,
                 "cost_usd": f"{result.cost_usd:.8f}",
                 "quality_ok": ok,
+                "error": result.error or "",
                 "answer": result.text.replace("\n", " ")[:120],
             }
-        )
-        print(f"{label:<22} #{i:<2} {result.model:<34} {result.latency_s:6.2f}s ${result.cost_usd:.6f} ok={ok}")
+            print(f"{label:<22} #{i:<2} {result.model:<34} {result.latency_s:6.2f}s ${result.cost_usd:.6f} ok={ok}")
+        sink.writerow(row)
+        rows.append(row)
     return rows
 
 
@@ -118,14 +150,13 @@ def main() -> int:
         print((out / "fallback-demo.txt").read_text(encoding="utf-8"))
         return 0
 
-    rows = run("easy", None, SENTIMENT, "easy -> EASY_MODEL")
-    rows += run("hard", None, BUGS, "hard -> HARD_MODEL")
-    rows += run("easy", gw.HARD_MODEL, SENTIMENT, "baseline: easy -> HARD")
-    with (out / "runs.csv").open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
-    table = summarize(rows)
+    with (out / "runs.csv").open("w", newline="", encoding="utf-8", buffering=1) as f:
+        sink = csv.DictWriter(f, fieldnames=FIELDS, restval="")
+        sink.writeheader()
+        rows = run("easy", None, SENTIMENT, "easy -> EASY_MODEL", sink)
+        rows += run("hard", None, BUGS, "hard -> HARD_MODEL", sink)
+        rows += run("easy", gw.HARD_MODEL, SENTIMENT, "baseline: easy -> HARD", sink)
+    table = summarize([r for r in rows if not r.get("error") or r.get("latency_s")])
     (out / "summary.md").write_text(table, encoding="utf-8")
     print("\n" + table)
     return 0

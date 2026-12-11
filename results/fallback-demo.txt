@@ -1,0 +1,53 @@
+primary: gemini/model-that-does-not-exist
+error: NotFoundError: litellm.NotFoundError: GeminiException - {
+  "error": {
+    "code": 404,
+    "message": "models/model-that-does-not-exist is not found for API version v1alpha, 
+answered by: gemini/gemini-3.5-flash-lite (fell_back=True)
+latency incl. failed attempt: 2.43 s
+
+answer:
+### The Bug
+
+The bug in this function is that it **fails with a `ZeroDivisionError` when passed an empty list** (or any empty iterable like a tuple). 
+
+If `xs` is empty, `len(xs)` returns `0`. Dividing by zero in Python raises an exception:
+```python
+avg([])  # ZeroDivisionError: division by zero
+```
+
+Additionally, depending on the Python version and the types of numbers in `xs`:
+* In **Python 3**, dividing by `len(xs)` (an integer) will result in a `float`. However, if `sum(xs)` is something that doesn't support division (like a custom object), it will fail.
+* In **Python 2**, dividing two integers performs floor division (integer division), which would truncate decimal places (e.g., `avg([1, 2])` would return `1` instead of `1.5`). *Note: This is less of an issue today since Python 2 is deprecated, but it's worth noting for legacy code.*
+
+---
+
+### The Fixes
+
+Depending on how you want your code to handle empty lists, here are the best ways to fix it:
+
+#### 1. Return `None` (or another default) for empty lists (Most Common)
+```python
+def avg(xs):
+    if not xs:
+        return None  # Or 0, depending on your use case
+    return sum(xs) / len(xs)
+```
+
+#### 2. Provide a default value using `default` argument logic
+If you want to return `0` (or `0.0`) when the list is empty:
+```python
+def avg(xs):
+    return sum(xs) / len(xs) if xs else 0.0
+```
+
+#### 3. Using `statistics` module (Python 3.4+)
+If you are working with standard Python, the built-in `statistics` library already handles this and is optimized:
+```python
+import statistics
+
+# statistics.mean([]) raises StatisticsError, 
+# but you can handle it or use a wrapper:
+def avg(xs):
+    return statistics.mean(xs) if xs else 0
+```

@@ -28,8 +28,8 @@ import litellm
 litellm.suppress_debug_info = True
 
 EASY_MODEL = os.environ.get("EASY_MODEL", "gemini/gemini-3.5-flash-lite")
-HARD_MODEL = os.environ.get("HARD_MODEL", "gemini/gemini-3.6-flash")
-FALLBACK_MODEL = os.environ.get("FALLBACK_MODEL", "gemini/gemini-3.5-flash-lite")
+HARD_MODEL = os.environ.get("HARD_MODEL", "gemini/gemini-3.5-flash")
+FALLBACK_MODEL = os.environ.get("FALLBACK_MODEL", "gemini/gemini-3.6-flash")
 TIMEOUT_S = float(os.environ.get("MODEL_TIMEOUT_S", "60"))
 
 # Which model serves which task. Unknown tasks are an error, not a silent default.

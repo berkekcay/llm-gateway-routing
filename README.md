@@ -20,3 +20,13 @@ easy task's cost at $0.
 
 ## Files
 - `gateway_app.py` — the skeleton (two tasks + routing TODOs)
+
+## Week 10 work
+
+- `gateway_app.py`: routing (`route`) and the single choke point with one fallback (`call_model`)
+- `measure.py`: 10 inputs per task plus an always-strong baseline; `--fallback-demo`
+- `results/`: per-call data (`runs.csv`), the table (`summary.md`) and the fallback run
+- `writeup.md`: config, results, the routing policy with projected savings, what I learned
+- `test_gateway.py`: routing and fallback rules with a fake LiteLLM (`pytest`)
+
+Keys and model ids go in `.env` (copy `.env.example`); `.env` is never committed.
